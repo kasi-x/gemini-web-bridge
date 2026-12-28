@@ -427,7 +427,11 @@ async function readCompletionRequest(req, res, models, effort, refresh) {
   delete request.messages
   delete request.input
   const budget = Math.min(Number(req.headers['x-gwb-wait']) || 0, 7200)
-  return { body, request, responses, model, budget, stateful, sentData: false }
+  const account = String(req.headers['x-gemini-web2api-account'] ?? '').trim()
+  if (account && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(account)) {
+    return fail(res, 400, 'Invalid account header')
+  }
+  return { body, request, responses, model, budget, stateful, account, sentData: false }
 }
 
 async function handleHttpError(response, completion) {
@@ -520,7 +524,11 @@ export async function openProvider(url, key, models, {
     try {
       response = await fetch(endpoint.url + (responses ? '/responses' : '/chat/completions'), {
         method: 'POST', body, redirect: 'error', signal,
-        headers: { 'Content-Type': 'application/json', ...(endpoint.key && { Authorization: 'Bearer ' + endpoint.key }) },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(endpoint.key && { Authorization: 'Bearer ' + endpoint.key }),
+          ...(completion.account && { 'X-Gemini-Web2API-Account': completion.account }),
+        },
       })
       if (!response.ok) return await handleHttpError(response, completion)
       const provider = response.headers.get('x-provider-model')

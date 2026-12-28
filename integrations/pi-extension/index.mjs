@@ -1,7 +1,23 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { catalog, piModels, provider } from '../catalog.mjs'
+
+// Account IDs imported into the backend (auth/<id>/storage-state.json). Each gets
+// its own provider so requests can be pinned with X-Gemini-Web2API-Account; the
+// base provider stays pooled across all accounts.
+function accountIds() {
+  const dir = join(homedir(), '.gemini-web2api', 'auth')
+  try {
+    return readdirSync(dir, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && existsSync(join(dir, entry.name, 'storage-state.json')))
+      .map(entry => entry.name)
+      .filter(id => /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id))
+      .sort()
+  } catch {
+    return []
+  }
+}
 
 export default async pi => {
   const file = join(homedir(), '.gemini-web-bridge', 'config.json')
@@ -19,8 +35,16 @@ export default async pi => {
     return lastKnown
   }
 
+  const initial = await refreshModels()
   pi.registerProvider(provider, {
     name: 'Gemini Web', api: 'openai-completions', baseUrl,
-    apiKey: token, authHeader: true, models: await refreshModels(), refreshModels,
+    apiKey: token, authHeader: true, models: initial, refreshModels,
   })
+  for (const account of accountIds()) {
+    pi.registerProvider('gemini-web-' + account, {
+      name: 'Gemini Web (' + account + ')', api: 'openai-completions', baseUrl,
+      apiKey: token, authHeader: true, models: initial, refreshModels,
+      headers: { 'X-Gemini-Web2API-Account': account },
+    })
+  }
 }
